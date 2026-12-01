@@ -5,3 +5,8 @@ build/
 .env.local
 .DS_Store
 *.tsbuildinfo
+
+# Pendo build identity: generated before each build by `pendo build create`.
+# The manifest is private: keep it with the build artifact, never publish or commit it.
+.pendo-build/
+web/src/pendo-build.js
