@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
+import { trackEvent } from "../analytics/pendo";
 import { sendAssistantMessage, type ChatMessage } from "../api/assistant";
+import { ApiError } from "../api/client";
 
 const SUGGESTED_PROMPTS = [
   "Suggest a 3-day itinerary for my next trip",
@@ -23,7 +25,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
   const [thinking, setThinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const send = async (text: string) => {
+  const send = async (text: string, promptSource: "typed" | "suggested") => {
     const prompt = text.trim();
     if (prompt === "" || thinking) return;
     const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: prompt };
@@ -32,10 +34,29 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
     setDraft("");
     setError(null);
     setThinking(true);
+    const startedAt = performance.now();
     try {
       const reply = await sendAssistantMessage(conversationId, conversation);
       setMessages((current) => [...current, reply.message]);
+      // The assistant replied. No prompt or reply text is sent.
+      trackEvent("assistant_reply_received", {
+        conversationId,
+        outcome: "success",
+        promptSource,
+        messageCount: conversation.length + 1,
+        replyLatencyMs: Math.round(performance.now() - startedAt),
+        replyLength: reply.message.content.length,
+      });
     } catch (e) {
+      // The assistant didn't reply. errorStatus is 0 when the request never got an HTTP answer.
+      trackEvent("assistant_reply_received", {
+        conversationId,
+        outcome: "error",
+        promptSource,
+        messageCount: conversation.length,
+        replyLatencyMs: Math.round(performance.now() - startedAt),
+        errorStatus: e instanceof ApiError ? e.status : 0,
+      });
       setError((e as Error).message);
     } finally {
       setThinking(false);
@@ -44,7 +65,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void send(draft);
+    void send(draft, "typed");
   };
 
   const startNewChat = () => {
@@ -73,7 +94,12 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
             Ask me anything about planning a trip.
             <div className="suggestions">
               {SUGGESTED_PROMPTS.map((prompt) => (
-                <button key={prompt} type="button" className="secondary" onClick={() => void send(prompt)}>
+                <button
+                  key={prompt}
+                  type="button"
+                  className="secondary"
+                  onClick={() => void send(prompt, "suggested")}
+                >
                   {prompt}
                 </button>
               ))}
